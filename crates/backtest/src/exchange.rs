@@ -217,6 +217,8 @@ pub struct SimulatedExchange {
     liquidation_cancel_open_orders: bool,
 }
 
+pub mod checkpoint;
+
 impl Debug for SimulatedExchange {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct(stringify!(SimulatedExchange))

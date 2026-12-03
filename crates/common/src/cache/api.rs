@@ -2133,7 +2133,7 @@ impl<'a> CacheApi<'a> {
         self.cache().accounts_all_owned()
     }
 
-    fn cache(&self) -> Ref<'_, Cache> {
+    pub(super) fn cache(&self) -> Ref<'_, Cache> {
         self.try_cache("cache read")
             .unwrap_or_else(|e| panic!("{e}"))
     }

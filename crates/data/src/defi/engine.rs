@@ -506,22 +506,22 @@ impl DataEngine {
 
         // Subscribe swap handler
         let swap_topic = defi::switchboard::get_defi_pool_swaps_topic(instrument_id);
-        let swap_handler = TypedHandler(Rc::new(PoolSwapHandler::new(Rc::clone(&updater))));
+        let swap_handler = TypedHandler::new(PoolSwapHandler::new(Rc::clone(&updater)));
         msgbus::subscribe_defi_swaps(swap_topic.into(), swap_handler, priority);
 
         // Subscribe liquidity handler
         let liq_topic = defi::switchboard::get_defi_liquidity_topic(instrument_id);
-        let liq_handler = TypedHandler(Rc::new(PoolLiquidityHandler::new(Rc::clone(&updater))));
+        let liq_handler = TypedHandler::new(PoolLiquidityHandler::new(Rc::clone(&updater)));
         msgbus::subscribe_defi_liquidity(liq_topic.into(), liq_handler, priority);
 
         // Subscribe collect handler
         let collect_topic = defi::switchboard::get_defi_collect_topic(instrument_id);
-        let collect_handler = TypedHandler(Rc::new(PoolCollectHandler::new(Rc::clone(&updater))));
+        let collect_handler = TypedHandler::new(PoolCollectHandler::new(Rc::clone(&updater)));
         msgbus::subscribe_defi_collects(collect_topic.into(), collect_handler, priority);
 
         // Subscribe flash handler
         let flash_topic = defi::switchboard::get_defi_flash_topic(instrument_id);
-        let flash_handler = TypedHandler(Rc::new(PoolFlashHandler::new(updater)));
+        let flash_handler = TypedHandler::new(PoolFlashHandler::new(updater));
         msgbus::subscribe_defi_flash(flash_topic.into(), flash_handler, priority);
     }
 
@@ -672,19 +672,19 @@ impl DataEngine {
 
     fn unsubscribe_pool_updater_topics(instrument_id: InstrumentId, updater: Rc<PoolUpdater>) {
         let swap_topic = defi::switchboard::get_defi_pool_swaps_topic(instrument_id);
-        let swap_handler = TypedHandler(Rc::new(PoolSwapHandler::new(Rc::clone(&updater))));
+        let swap_handler = TypedHandler::new(PoolSwapHandler::new(Rc::clone(&updater)));
         msgbus::unsubscribe_defi_swaps(swap_topic.into(), &swap_handler);
 
         let liq_topic = defi::switchboard::get_defi_liquidity_topic(instrument_id);
-        let liq_handler = TypedHandler(Rc::new(PoolLiquidityHandler::new(Rc::clone(&updater))));
+        let liq_handler = TypedHandler::new(PoolLiquidityHandler::new(Rc::clone(&updater)));
         msgbus::unsubscribe_defi_liquidity(liq_topic.into(), &liq_handler);
 
         let collect_topic = defi::switchboard::get_defi_collect_topic(instrument_id);
-        let collect_handler = TypedHandler(Rc::new(PoolCollectHandler::new(Rc::clone(&updater))));
+        let collect_handler = TypedHandler::new(PoolCollectHandler::new(Rc::clone(&updater)));
         msgbus::unsubscribe_defi_collects(collect_topic.into(), &collect_handler);
 
         let flash_topic = defi::switchboard::get_defi_flash_topic(instrument_id);
-        let flash_handler = TypedHandler(Rc::new(PoolFlashHandler::new(updater)));
+        let flash_handler = TypedHandler::new(PoolFlashHandler::new(updater));
         msgbus::unsubscribe_defi_flash(flash_topic.into(), &flash_handler);
     }
 }

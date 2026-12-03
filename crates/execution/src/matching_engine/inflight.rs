@@ -28,6 +28,12 @@ pub struct InflightOrders {
 }
 
 impl InflightOrders {
+    /// Returns whether any order still awaits receipt by the matching engine.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.orders.borrow().is_empty()
+    }
+
     /// Marks a queued submit's orders as awaiting venue receipt.
     ///
     /// Non-submit commands are ignored.

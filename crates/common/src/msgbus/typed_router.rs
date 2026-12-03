@@ -26,9 +26,9 @@ use std::{
 
 use indexmap::{Equivalent, IndexMap, IndexSet};
 use smallvec::SmallVec;
-use ustr::Ustr;
 
 use super::{
+    HandlerId,
     matching::is_matching_backtracking,
     mstr::{MStr, Pattern, Topic},
     typed_handler::TypedHandler,
@@ -42,7 +42,7 @@ pub struct TypedSubscription<T: 'static> {
     /// The typed message handler.
     pub handler: TypedHandler<T>,
     /// Cached handler ID for faster equality checks.
-    pub handler_id: Ustr,
+    pub handler_id: HandlerId,
     /// The pattern for matching topics.
     pub pattern: MStr<Pattern>,
     /// Higher priority handlers receive messages first.
@@ -110,7 +110,7 @@ impl<T: 'static> Hash for TypedSubscription<T> {
     }
 }
 
-impl<T: 'static> Equivalent<TypedSubscription<T>> for (MStr<Pattern>, Ustr) {
+impl<T: 'static> Equivalent<TypedSubscription<T>> for (MStr<Pattern>, HandlerId) {
     fn equivalent(&self, other: &TypedSubscription<T>) -> bool {
         self.0 == other.pattern && self.1 == other.handler_id
     }
@@ -216,8 +216,12 @@ impl<T: 'static> TopicRouter<T> {
     }
 
     /// Removes a specific handler from a pattern by handler ID.
-    pub fn remove_handler(&mut self, pattern: MStr<Pattern>, handler_id: Ustr) {
-        if self.subscriptions.swap_remove(&(pattern, handler_id)) {
+    pub fn remove_handler(&mut self, pattern: MStr<Pattern>, handler_id: impl Into<HandlerId>) {
+        let handler_id = handler_id.into();
+        if self
+            .subscriptions
+            .swap_remove(&(pattern, handler_id.clone()))
+        {
             // Must clear entire cache since swap_remove() can move an index
             self.topic_cache.clear();
             log::debug!("Handler {handler_id} for pattern '{pattern}' was removed");
@@ -373,6 +377,7 @@ mod tests {
     };
 
     use rstest::rstest;
+    use ustr::Ustr;
 
     use super::*;
 
@@ -476,7 +481,7 @@ mod tests {
             vec!["wildcard-b", "exact-a", "exact-b", "low-z"]
         );
 
-        router.remove_handler("delivery.*".into(), "handler-z".into());
+        router.remove_handler("delivery.*".into(), Ustr::from("handler-z"));
         order.borrow_mut().clear();
         router.publish(topic, &42);
         assert_eq!(*order.borrow(), vec!["wildcard-b", "exact-a", "exact-b"]);

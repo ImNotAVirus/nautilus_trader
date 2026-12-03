@@ -324,7 +324,7 @@ fn dispatch_callback<T>(
         && try_get_actor_unchecked::<T>(&actor_id)
             .is_some_and(|actor| actor.core().is_response_current(scope))
     {
-        callback.0.handle(envelope);
+        callback.handle(envelope);
     }
 }
 

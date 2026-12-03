@@ -15,6 +15,7 @@
 
 //! Order matching engine components for simulating trading venue behavior.
 
+pub mod checkpoint;
 pub mod config;
 pub mod ids_generator;
 pub mod inflight;
@@ -9084,7 +9085,7 @@ struct OtoSizing {
     grew: bool,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct PendingFill {
     client_order_id: ClientOrderId,
     position_id: Option<PositionId>,
@@ -9094,7 +9095,7 @@ struct PendingFill {
 
 // Closure levels wait for accepted updates; last-price freshness is separate because
 // simulated fills also change core.last.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 struct ReopenPrices {
     bids: IndexSet<Price>,
     asks: IndexSet<Price>,
@@ -9119,7 +9120,7 @@ struct ConsumptionJournal {
 /// A trade at the best price whose event time is later than this time has not
 /// been reflected in the displayed size yet, even when another level has since
 /// advanced the book's `ts_last`.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 struct TouchObservation {
     price: Option<Price>,
     ts_event: UnixNanos,

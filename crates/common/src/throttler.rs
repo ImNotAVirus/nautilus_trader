@@ -85,7 +85,10 @@ pub struct Throttler<T, F> {
     sent_count: usize,
     output_send: F,
     output_drop: Option<F>,
+    _embedded_name: Option<embedded_name::EmbeddedName>,
 }
+
+mod embedded_name;
 
 impl<T, F> Actor for Throttler<T, F>
 where
@@ -155,7 +158,32 @@ where
             sent_count: 0,
             output_send,
             output_drop,
+            _embedded_name: None,
         }
+    }
+
+    /// Creates a drop-mode throttler that is owned by an engine, not registered
+    /// as a separate actor. Live instances sharing a clock have distinct timer
+    /// names, while sequential instances reuse a bounded private namespace.
+    #[inline]
+    pub fn new_embedded_dropping(
+        rate_limit: RateLimit,
+        clock: Rc<RefCell<dyn Clock>>,
+        timer_name: &'static str,
+        output_send: F,
+        output_drop: F,
+    ) -> Self {
+        let name = embedded_name::EmbeddedName::acquire();
+        let mut throttler = Self::new(
+            rate_limit,
+            clock,
+            timer_name,
+            output_send,
+            Some(output_drop),
+            name.actor_id,
+        );
+        throttler._embedded_name = Some(name);
+        throttler
     }
 
     /// Set timer with a callback to be triggered on next interval.
@@ -1352,6 +1380,51 @@ mod tests {
             shared_count, 2,
             "two distinct timers expected, found {names:?}"
         );
+    }
+
+    #[test]
+    fn embedded_throttlers_share_a_clock_and_reuse_only_retired_timer_names() {
+        let clock = Rc::new(RefCell::new(VirtualClock::new()));
+        let construct = || {
+            Throttler::new_embedded_dropping(
+                RateLimit::new(1, DurationNanos::new(10)),
+                clock.clone(),
+                "embedded_regression",
+                Box::new(|_: u64| {}) as Box<dyn Fn(u64)>,
+                Box::new(|_: u64| {}),
+            )
+        };
+        let mut first = construct();
+        let mut second = construct();
+        for throttler in [&mut first, &mut second] {
+            throttler.send(1);
+            throttler.send(2);
+            assert_eq!(throttler.sent_count(), 1);
+        }
+        let original = clock
+            .borrow()
+            .timer_names()
+            .iter()
+            .map(ToString::to_string)
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(original.len(), 2);
+
+        drop(first);
+        assert_eq!(
+            clock.borrow().timer_names(),
+            vec![second.timer_name.as_str()]
+        );
+        let mut replacement = construct();
+        replacement.send(3);
+        replacement.send(4);
+        assert_eq!(replacement.sent_count(), 1);
+        let current = clock
+            .borrow()
+            .timer_names()
+            .iter()
+            .map(ToString::to_string)
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(original, current);
     }
 
     #[rstest]

@@ -49,7 +49,7 @@ use nautilus_system::{
 use nautilus_trading::ImportableControllerConfig;
 
 use super::{
-    LiveNode, LiveNodeHandle, ProcessOwner,
+    LiveNode, LiveNodeHandle, NodeRunMode, ProcessOwner,
     config::{
         LiveDataEngineConfig, LiveExecutionEngineConfig, LiveNodeConfig, LiveRiskEngineConfig,
         RoutingConfig, SubmissionRecoveryPolicy, validate_live_environment,
@@ -568,6 +568,20 @@ impl LiveNodeBuilder {
         let process_owner = LiveNode::acquire_process()?;
         let mut builder = self;
         builder.build_in_place(&process_owner)
+    }
+
+    /// Builds a hosted live node on a dedicated thread, without process signal ownership.
+    ///
+    /// The host must run this node in hosted mode and drop it before constructing another node
+    /// on the same thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the process has an exclusive node, the thread already owns a node,
+    /// or the node configuration is invalid.
+    pub fn build_hosted(mut self) -> anyhow::Result<LiveNode> {
+        let process_owner = ProcessOwner::acquire(NodeRunMode::Hosted)?;
+        self.build_in_place(&process_owner)
     }
 
     pub(crate) fn build_in_place(

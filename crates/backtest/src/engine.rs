@@ -96,6 +96,7 @@ const CALLBACK_DRAIN_BUDGET: usize = 1024;
 /// - Strategy and portfolio performance analysis.
 /// - Transition from backtesting to live trading.
 pub struct BacktestEngine {
+    restored_simulation: Option<UnixNanos>,
     kernel: NautilusKernel,
     instance_id: UUID4,
     config: BacktestEngineConfig,
@@ -126,6 +127,8 @@ pub struct BacktestEngine {
     funding_error: Option<String>,
     liquidation_error: Option<String>,
 }
+
+pub mod checkpoint;
 
 impl Debug for BacktestEngine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -166,6 +169,7 @@ impl BacktestEngine {
         }
 
         Ok(Self {
+            restored_simulation: None,
             kernel,
             instance_id,
             config,
@@ -792,13 +796,18 @@ impl BacktestEngine {
         let end_ns = end.unwrap_or_else(|| self.ts_last_data.unwrap_or(start_ns));
         anyhow::ensure!(start_ns <= end_ns, "start was > end");
         self.end_ns = end_ns;
-        self.last_ns = start_ns;
+        let initialize_at = if self.run_id.is_none() {
+            self.restored_simulation.unwrap_or(start_ns)
+        } else {
+            start_ns
+        };
+        self.last_ns = initialize_at;
         self.last_module_ns = None;
 
         let clocks = self.collect_all_clocks();
-        Self::set_all_clocks_time(&clocks, start_ns);
+        Self::set_all_clocks_time(&clocks, initialize_at);
         if self.run_id.is_none() {
-            self.initialize_run(start_ns, run_config_id, &clocks)?;
+            self.initialize_run(start_ns, initialize_at, run_config_id, &clocks)?;
 
             if self.kernel.is_event_store_replay() {
                 self.log_pre_run();
@@ -850,6 +859,7 @@ impl BacktestEngine {
     fn initialize_run(
         &mut self,
         start_ns: UnixNanos,
+        initialize_at: UnixNanos,
         run_config_id: Option<String>,
         clocks: &ClockSnapshot,
     ) -> anyhow::Result<()> {
@@ -860,14 +870,16 @@ impl BacktestEngine {
         self.run_started = Some(UnixNanos::from(nanos_since_unix_epoch()));
         self.backtest_start = Some(start_ns);
 
-        for exchange in self.venues.values() {
-            let mut ex = exchange.borrow_mut();
-            ex.initialize_account();
-            ex.load_open_orders();
+        if self.restored_simulation.is_none() {
+            for exchange in self.venues.values() {
+                let mut ex = exchange.borrow_mut();
+                ex.initialize_account();
+                ex.load_open_orders();
+            }
         }
 
         // Re-set clocks after account init
-        Self::set_all_clocks_time(clocks, start_ns);
+        Self::set_all_clocks_time(clocks, initialize_at);
 
         // Reset force stop flag
         self.force_stop = false;
@@ -878,7 +890,7 @@ impl BacktestEngine {
 
         // Set logging to static clock mode for deterministic timestamps
         logging_clock_set_static_mode();
-        logging_clock_set_static_time(start_ns.as_u64());
+        logging_clock_set_static_time(initialize_at.as_u64());
 
         // Start kernel, then stop before trader startup for event-store replay
         self.kernel.start();
@@ -1309,6 +1321,7 @@ impl BacktestEngine {
     /// writer, or clearing callback ownership fails. The engine attempts the remaining cleanup
     /// steps before returning the first error.
     pub fn reset(&mut self) -> anyhow::Result<()> {
+        self.restored_simulation = None;
         log::debug!("Resetting");
 
         let mut reset_error = None;

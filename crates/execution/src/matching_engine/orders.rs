@@ -50,6 +50,17 @@ pub struct MatchingOrders {
     pub(super) commands: Rc<RefCell<VecDeque<OtoCommand>>>,
 }
 
+/// Persistent venue-wide order state at a quiescent checkpoint.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MatchingOrdersCheckpoint {
+    cached_filled_qty: IndexMap<ClientOrderId, Quantity>,
+    pending_oto_order_ids: IndexSet<ClientOrderId>,
+    released_oto_order_ids: IndexSet<ClientOrderId>,
+    rejected_oto_parent_ids: IndexSet<ClientOrderId>,
+    closed_oto_order_ids: IndexSet<ClientOrderId>,
+}
+
 /// A contingent command delivered to the order's instrument engine.
 #[derive(Clone, Debug)]
 pub enum OtoCommand {
@@ -92,6 +103,34 @@ impl OtoCommand {
 }
 
 impl MatchingOrders {
+    /// Captures the shared indexes after the pending command queue has drained.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the venue still has pending modifications or commands.
+    pub fn checkpoint(&self) -> anyhow::Result<MatchingOrdersCheckpoint> {
+        anyhow::ensure!(
+            self.pending_updates.borrow().is_empty() && self.commands.borrow().is_empty(),
+            "SIMULATION_CHECKPOINT_MATCHING_ORDERS_PENDING"
+        );
+        Ok(MatchingOrdersCheckpoint {
+            cached_filled_qty: self.cached_filled_qty.borrow().clone(),
+            pending_oto_order_ids: self.pending_oto_order_ids.borrow().clone(),
+            released_oto_order_ids: self.released_oto_order_ids.borrow().clone(),
+            rejected_oto_parent_ids: self.rejected_oto_parent_ids.borrow().clone(),
+            closed_oto_order_ids: self.closed_oto_order_ids.borrow().clone(),
+        })
+    }
+
+    /// Restores shared indexes on a freshly constructed venue.
+    pub fn restore_checkpoint(&self, state: MatchingOrdersCheckpoint) {
+        *self.cached_filled_qty.borrow_mut() = state.cached_filled_qty;
+        *self.pending_oto_order_ids.borrow_mut() = state.pending_oto_order_ids;
+        *self.released_oto_order_ids.borrow_mut() = state.released_oto_order_ids;
+        *self.rejected_oto_parent_ids.borrow_mut() = state.rejected_oto_parent_ids;
+        *self.closed_oto_order_ids.borrow_mut() = state.closed_oto_order_ids;
+    }
+
     /// Removes the next command without holding a borrow during matching.
     pub fn pop_command(&self) -> Option<OtoCommand> {
         self.commands.borrow_mut().pop_front()

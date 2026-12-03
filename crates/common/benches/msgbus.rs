@@ -157,7 +157,7 @@ impl AnyTopicRouter {
         });
 
         for handler in handlers {
-            handler.0.handle(message);
+            handler.handle(message);
         }
     }
 }

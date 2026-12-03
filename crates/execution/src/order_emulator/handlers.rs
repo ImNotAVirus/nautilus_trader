@@ -15,7 +15,10 @@
 
 use std::{any::Any, collections::VecDeque};
 
-use nautilus_common::{messages::execution::TradingCommand, msgbus::Handler};
+use nautilus_common::{
+    messages::execution::TradingCommand,
+    msgbus::{Handler, HandlerId, RoutedHandler},
+};
 use nautilus_core::WeakCell;
 use nautilus_model::events::OrderEventAny;
 use ustr::Ustr;
@@ -54,7 +57,7 @@ impl Handler<dyn Any> for OrderEmulatorExecuteHandler {
 
 #[derive(Debug)]
 pub struct OrderEmulatorOnEventHandler {
-    id: Ustr,
+    id: HandlerId,
     emulator: WeakCell<OrderEmulator>,
     pending_messages: WeakCell<VecDeque<PendingMessage>>,
 }
@@ -63,7 +66,7 @@ impl OrderEmulatorOnEventHandler {
     #[inline]
     #[must_use]
     pub(crate) const fn new(
-        id: Ustr,
+        id: HandlerId,
         emulator: WeakCell<OrderEmulator>,
         pending_messages: WeakCell<VecDeque<PendingMessage>>,
     ) -> Self {
@@ -75,12 +78,12 @@ impl OrderEmulatorOnEventHandler {
     }
 }
 
-impl Handler<OrderEventAny> for OrderEmulatorOnEventHandler {
-    fn id(&self) -> Ustr {
-        self.id
+impl RoutedHandler<OrderEventAny> for OrderEmulatorOnEventHandler {
+    fn routing_id(&self) -> HandlerId {
+        self.id.clone()
     }
 
-    fn handle(&self, event: &OrderEventAny) {
+    fn invoke(&self, event: &OrderEventAny) {
         if let Some(emulator) = self.emulator.upgrade() {
             match emulator.try_borrow_mut() {
                 Ok(mut emulator) => emulator.on_event(event),

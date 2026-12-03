@@ -365,7 +365,7 @@ impl ExecutionManager {
             });
     }
 
-    fn submission_is_unacknowledged(order: &OrderAny) -> bool {
+    pub(crate) fn submission_is_unacknowledged(order: &OrderAny) -> bool {
         !order.events().iter().any(|event| {
             matches!(
                 event,
@@ -432,6 +432,15 @@ impl ExecutionManager {
 
         self.clear_recon_tracking(client_order_id, true);
         self.record_local_activity(*client_order_id);
+    }
+
+    /// Retires a submission whose native acknowledgement was observed before cache compaction.
+    #[cfg(feature = "node")]
+    pub(crate) fn confirm_hosted_submission(&mut self, id: &ClientOrderId) {
+        if self.submissions.shift_remove(id).is_some() {
+            self.clear_recon_tracking(id, true);
+            self.record_local_activity(*id);
+        }
     }
 
     fn exhaust_submission(

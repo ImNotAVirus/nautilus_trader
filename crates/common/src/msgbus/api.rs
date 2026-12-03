@@ -48,6 +48,7 @@ use nautilus_model::{
     position::Position,
 };
 use smallvec::SmallVec;
+#[cfg(test)]
 use ustr::Ustr;
 
 pub use super::external::{process_external_typed_message, republish_external_message};
@@ -83,7 +84,7 @@ use crate::{
 pub fn register_any(endpoint: MStr<Endpoint>, handler: ShareableMessageHandler) {
     log::debug!(
         "Registering endpoint '{endpoint}' with handler ID {}",
-        handler.0.id(),
+        handler.id(),
     );
     get_message_bus()
         .borrow_mut()
@@ -787,7 +788,7 @@ pub fn unsubscribe_position_events(pattern: MStr<Pattern>, handler: &TypedHandle
 }
 
 /// Removes a specific order event handler by pattern and handler ID.
-pub fn remove_order_event_handler(pattern: MStr<Pattern>, handler_id: Ustr) {
+pub fn remove_order_event_handler(pattern: MStr<Pattern>, handler_id: super::HandlerId) {
     get_message_bus()
         .borrow_mut()
         .router_order_events
@@ -795,7 +796,7 @@ pub fn remove_order_event_handler(pattern: MStr<Pattern>, handler_id: Ustr) {
 }
 
 /// Removes a specific position event handler by pattern and handler ID.
-pub fn remove_position_event_handler(pattern: MStr<Pattern>, handler_id: Ustr) {
+pub fn remove_position_event_handler(pattern: MStr<Pattern>, handler_id: super::HandlerId) {
     get_message_bus()
         .borrow_mut()
         .router_position_events
@@ -1034,7 +1035,7 @@ pub fn publish_any(topic: MStr<Topic>, message: &dyn Any) {
     }
 
     for handler in &handlers {
-        handler.0.handle(message);
+        handler.handle(message);
     }
 
     handlers.clear(); // Release refs before restore
@@ -1070,7 +1071,7 @@ pub fn try_publish_any(topic: MStr<Topic>, message: &dyn Any) -> bool {
     drop(bus);
 
     for handler in &handlers {
-        handler.0.handle(message);
+        handler.handle(message);
     }
 
     handlers.clear(); // Release refs before restore
@@ -1421,7 +1422,7 @@ fn send_any_inner(endpoint: MStr<Endpoint>, message: &dyn Any, fn_name: &str) {
     };
 
     if let Some(handler) = handler {
-        handler.0.handle(message);
+        handler.handle(message);
     } else {
         log::error!("{fn_name}: no registered endpoint '{endpoint}'");
     }
@@ -1454,7 +1455,7 @@ pub fn send_response_envelope(message: &DataResponseEnvelope) {
     };
 
     if let Some(handler) = handler {
-        handler.0.handle(message);
+        handler.handle(message);
     } else {
         log::debug!("Response handler not found for correlation_id '{correlation_id}'");
     }

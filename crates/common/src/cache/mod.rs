@@ -46,8 +46,11 @@ mod bounded;
 mod error;
 mod filter;
 mod index;
+mod order_status;
 mod position;
+mod terminal;
 mod view;
+pub use terminal::{has_final_order_report, is_terminal_order};
 
 #[cfg(test)]
 mod tests;
@@ -1836,6 +1839,55 @@ impl Cache {
         }
 
         result
+    }
+
+    /// Purges the selected terminal orders and lists left without cached orders.
+    ///
+    /// Keeps orders needed by live linked orders or OTO sizing. Only in-memory
+    /// state changes; the caller owns durable history and retained references.
+    pub fn purge_closed_order_set(
+        &mut self,
+        targets: &std::collections::BTreeSet<ClientOrderId>,
+    ) -> (usize, usize) {
+        let mut purged = AHashSet::new();
+        let mut spawns_without_oto = AHashSet::new();
+        let mut affected_lists = AHashSet::new();
+        for id in targets {
+            let Some(order) = self.order_ref(id) else {
+                continue;
+            };
+            if !is_terminal_order(&order)
+                || order.linked_order_ids().is_some_and(|linked| {
+                    linked.iter().any(|other| {
+                        self.order_ref(other)
+                            .is_some_and(|order| !is_terminal_order(&order))
+                    })
+                })
+                || self.spawn_order_needed_for_oto(&order, Some(&mut spawns_without_oto))
+            {
+                continue;
+            }
+            let list = order.order_list_id();
+            drop(order);
+            if self.purge_order_in_memory(*id) {
+                purged.insert(*id);
+                affected_lists.extend(list);
+            }
+        }
+        self.purge_order_indexes_batch(&purged);
+        let mut removed_lists = 0;
+        for id in affected_lists {
+            if self.order_lists.get(&id).is_some_and(|list| {
+                list.client_order_ids
+                    .iter()
+                    .all(|id| !self.orders.contains_key(id))
+            }) {
+                self.order_lists.remove(&id);
+                removed_lists += 1;
+                log::info!("Purged {id}");
+            }
+        }
+        (purged.len(), removed_lists)
     }
 
     /// Purges the order with the `client_order_id` from the cache (if found).

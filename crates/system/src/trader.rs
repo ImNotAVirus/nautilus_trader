@@ -132,7 +132,7 @@ pub struct Trader {
     /// Strategy stop functions for managed stop behavior.
     strategy_stop_fns: AHashMap<StrategyId, Box<dyn FnMut() -> bool>>,
     /// Msgbus handler IDs for strategy event subscriptions (order, position).
-    strategy_handler_ids: AHashMap<StrategyId, (Ustr, Ustr)>,
+    strategy_handler_ids: AHashMap<StrategyId, (msgbus::HandlerId, msgbus::HandlerId)>,
     /// Registered exec algorithm IDs (algorithms stored in global registry).
     pub(crate) exec_algorithm_ids: Vec<ExecAlgorithmId>,
     /// Restores strategy event subscriptions for concrete execution algorithms.

@@ -348,7 +348,7 @@ impl Handler<dyn Any> for PyCallableHandler {
 
 fn make_handler(py: Python<'_>, callable: Py<PyAny>) -> PyResult<ShareableMessageHandler> {
     let handler = PyCallableHandler::new(py, callable)?;
-    Ok(TypedHandler(Rc::new(handler) as Rc<dyn Handler<dyn Any>>))
+    Ok(TypedHandler::new(handler))
 }
 
 /// Python message bus backed by the Rust thread-local [`MessageBus`].
@@ -880,9 +880,7 @@ impl PyMessageBusScope {
         }
 
         let id = format!("python-component:{}", UUID4::new()).into();
-        let handler = TypedHandler(
-            Rc::new(PyCallableHandler::with_id(id, handler)) as Rc<dyn Handler<dyn Any>>
-        );
+        let handler = TypedHandler::new(PyCallableHandler::with_id(id, handler));
         msgbus_api::subscribe_any(pattern, handler.clone(), Some(priority));
 
         self.subscriptions.borrow_mut().push(ScopedSubscription {

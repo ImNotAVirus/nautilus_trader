@@ -122,9 +122,19 @@ impl BacktestExecutionClient {
         Ok(self.cache.borrow().try_order_owned(&client_order_id)?)
     }
 
+    pub(crate) fn queued_events_are_empty(&self) -> bool {
+        self.queued_events.borrow().is_empty()
+    }
+
     /// Drain buffered order events, sending each to the exec engine.
     pub fn drain_queued_events(&self) {
-        let events: Vec<OrderEventAny> = self.queued_events.borrow_mut().drain(..).collect();
+        let events: Vec<OrderEventAny> = {
+            let mut queue = self.queued_events.borrow_mut();
+            if queue.is_empty() {
+                return;
+            }
+            queue.drain(..).collect()
+        };
         let endpoint = MessagingSwitchboard::exec_engine_process();
         for event in events {
             msgbus::send_order_event(endpoint, event);

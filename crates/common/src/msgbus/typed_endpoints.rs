@@ -233,7 +233,6 @@ mod tests {
     use std::{cell::RefCell, rc::Rc};
 
     use rstest::rstest;
-    use ustr::Ustr;
 
     use super::*;
 
@@ -347,8 +346,8 @@ mod tests {
             endpoints.endpoints(),
             vec!["First.endpoint", "Second.endpoint"]
         );
-        assert_eq!(endpoints.get(first).unwrap().id(), Ustr::from("first"));
-        assert_eq!(endpoints.get(second).unwrap().id(), Ustr::from("second"));
+        assert_eq!(endpoints.get(first).unwrap().id().as_str(), "first");
+        assert_eq!(endpoints.get(second).unwrap().id().as_str(), "second");
 
         endpoints.deregister(first);
 
@@ -450,7 +449,7 @@ mod tests {
         endpoints.send(endpoint, 1);
 
         assert_eq!(endpoints.len(), 1);
-        assert_eq!(endpoints.get(endpoint).unwrap().id(), Ustr::from("second"));
+        assert_eq!(endpoints.get(endpoint).unwrap().id().as_str(), "second");
         assert_eq!(*received.borrow(), vec!["second"]);
     }
 

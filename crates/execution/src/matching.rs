@@ -127,7 +127,7 @@ pub enum MatchAction {
 
 /// A generic order matching core. See module docs for ordering, modify,
 /// duplicate, and performance contracts.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct OrderMatchingCore {
     /// The instrument ID for the matching core.
     pub instrument_id: InstrumentId,
@@ -611,7 +611,7 @@ impl OrderMatchingCore {
 }
 
 /// Lightweight order information for matching/trigger checking.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RestingOrder {
     pub client_order_id: ClientOrderId,
     pub order_side: OrderSide,
@@ -726,7 +726,7 @@ impl From<&PassiveOrderAny> for RestingOrder {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum BookKind {
     Limit,
     Stop,

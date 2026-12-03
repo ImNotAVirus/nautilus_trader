@@ -23,6 +23,8 @@ use std::{any::Any, fmt::Debug, marker::PhantomData, rc::Rc};
 use nautilus_core::UUID4;
 use ustr::Ustr;
 
+use super::HandlerId;
+
 /// Compile-time type-safe message handler trait.
 ///
 /// Provides zero-cost dispatch for statically typed messages. Can also be used
@@ -35,13 +37,31 @@ pub trait Handler<T: ?Sized>: 'static {
     fn handle(&self, message: &T);
 }
 
-impl<T: ?Sized, H: Handler<T>> Handler<T> for Rc<H> {
+impl<T: ?Sized, H: Handler<T> + ?Sized> Handler<T> for Rc<H> {
     fn id(&self) -> Ustr {
         (**self).id()
     }
 
     fn handle(&self, message: &T) {
         (**self).handle(message);
+    }
+}
+
+/// Message handler whose routing identity can own a short-lived name.
+pub trait RoutedHandler<T: ?Sized>: 'static {
+    fn routing_id(&self) -> HandlerId;
+    fn invoke(&self, message: &T);
+}
+
+struct NamedHandler<H>(H);
+
+impl<T: ?Sized, H: Handler<T>> RoutedHandler<T> for NamedHandler<H> {
+    fn routing_id(&self) -> HandlerId {
+        self.0.id().into()
+    }
+
+    fn invoke(&self, message: &T) {
+        self.0.handle(message);
     }
 }
 
@@ -55,7 +75,7 @@ impl<T: ?Sized, H: Handler<T>> Handler<T> for Rc<H> {
 /// Uses `Rc` intentionally (not `Arc`) for single-threaded use within each
 /// async runtime. The `MessageBus` uses thread-local storage to ensure each
 /// thread gets its own handlers.
-pub struct TypedHandler<T: 'static + ?Sized>(pub Rc<dyn Handler<T>>);
+pub struct TypedHandler<T: 'static + ?Sized>(pub Rc<dyn RoutedHandler<T>>);
 
 impl<T: 'static + ?Sized> Clone for TypedHandler<T> {
     fn clone(&self) -> Self {
@@ -65,28 +85,33 @@ impl<T: 'static + ?Sized> Clone for TypedHandler<T> {
 
 impl<T: 'static + ?Sized> TypedHandler<T> {
     /// Returns the handler ID.
-    pub fn id(&self) -> Ustr {
-        self.0.id()
+    pub fn id(&self) -> HandlerId {
+        self.0.routing_id()
     }
 
     /// Handles a message by delegating to the inner handler.
     pub fn handle(&self, message: &T) {
-        self.0.handle(message);
+        self.0.invoke(message);
+    }
+
+    /// Creates a new typed handler from any type implementing `Handler<T>`.
+    pub fn new<H: Handler<T>>(handler: H) -> Self {
+        Self::from_routed(NamedHandler(handler))
+    }
+
+    /// Creates a handler with an explicitly managed routing identity.
+    pub fn from_routed<H: RoutedHandler<T>>(handler: H) -> Self {
+        Self(Rc::new(handler))
     }
 }
 
 impl<T: 'static> TypedHandler<T> {
-    /// Creates a new typed handler from any type implementing `Handler<T>`.
-    pub fn new<H: Handler<T>>(handler: H) -> Self {
-        Self(Rc::new(handler))
-    }
-
     /// Creates a new typed handler from a callback function.
     pub fn from<F>(callback: F) -> Self
     where
         F: Fn(&T) + 'static,
     {
-        Self::new(CallbackHandler::new(None::<&str>, callback))
+        Self::from_routed(CallbackHandler::new(None::<&str>, callback))
     }
 
     /// Creates a new typed handler from a callback function with a custom ID.
@@ -94,14 +119,14 @@ impl<T: 'static> TypedHandler<T> {
     where
         F: Fn(&T) + 'static,
     {
-        Self::new(CallbackHandler::new(Some(id), callback))
+        Self::from_routed(CallbackHandler::new(Some(id), callback))
     }
 }
 
 impl<T: 'static + ?Sized> Debug for TypedHandler<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct(stringify!(TypedHandler))
-            .field("id", &self.0.id())
+            .field("id", &self.id())
             .field("type", &std::any::type_name::<T>())
             .finish()
     }
@@ -109,7 +134,7 @@ impl<T: 'static + ?Sized> Debug for TypedHandler<T> {
 
 impl<T: 'static + ?Sized> PartialEq for TypedHandler<T> {
     fn eq(&self, other: &Self) -> bool {
-        self.0.id() == other.0.id()
+        self.id() == other.id()
     }
 }
 
@@ -117,13 +142,13 @@ impl<T: 'static + ?Sized> Eq for TypedHandler<T> {}
 
 impl<T: 'static + ?Sized> std::hash::Hash for TypedHandler<T> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.0.id().hash(state);
+        self.id().hash(state);
     }
 }
 
 impl From<Rc<dyn Handler<dyn Any>>> for TypedHandler<dyn Any> {
     fn from(handler: Rc<dyn Handler<dyn Any>>) -> Self {
-        Self(handler)
+        Self(Rc::new(NamedHandler(handler)))
     }
 }
 
@@ -136,7 +161,7 @@ pub type ShareableMessageHandler = TypedHandler<dyn Any>;
 /// Creates a new `ShareableMessageHandler` from an `Rc<dyn Handler<dyn Any>>`.
 #[must_use]
 pub fn shareable_handler(handler: Rc<dyn Handler<dyn Any>>) -> ShareableMessageHandler {
-    TypedHandler(handler)
+    handler.into()
 }
 
 impl ShareableMessageHandler {
@@ -163,7 +188,7 @@ impl ShareableMessageHandler {
 
 /// Handler that downcasts `&dyn Any` to a concrete type before calling the callback.
 struct DowncastingHandler<T, F: Fn(&T)> {
-    id: Ustr,
+    id: HandlerId,
     callback: F,
     _marker: PhantomData<T>,
 }
@@ -178,12 +203,12 @@ impl<T: 'static, F: Fn(&T) + 'static> DowncastingHandler<T, F> {
     }
 }
 
-impl<T: 'static, F: Fn(&T) + 'static> Handler<dyn Any> for DowncastingHandler<T, F> {
-    fn id(&self) -> Ustr {
-        self.id
+impl<T: 'static, F: Fn(&T) + 'static> RoutedHandler<dyn Any> for DowncastingHandler<T, F> {
+    fn routing_id(&self) -> HandlerId {
+        self.id.clone()
     }
 
-    fn handle(&self, message: &dyn Any) {
+    fn invoke(&self, message: &dyn Any) {
         if let Some(typed_msg) = message.downcast_ref::<T>() {
             (self.callback)(typed_msg);
         } else {
@@ -198,7 +223,7 @@ impl<T: 'static, F: Fn(&T) + 'static> Handler<dyn Any> for DowncastingHandler<T,
 
 /// Handler that directly receives `&dyn Any` without downcasting.
 struct AnyCallbackHandler<F: Fn(&dyn Any)> {
-    id: Ustr,
+    id: HandlerId,
     callback: F,
 }
 
@@ -211,12 +236,12 @@ impl<F: Fn(&dyn Any) + 'static> AnyCallbackHandler<F> {
     }
 }
 
-impl<F: Fn(&dyn Any) + 'static> Handler<dyn Any> for AnyCallbackHandler<F> {
-    fn id(&self) -> Ustr {
-        self.id
+impl<F: Fn(&dyn Any) + 'static> RoutedHandler<dyn Any> for AnyCallbackHandler<F> {
+    fn routing_id(&self) -> HandlerId {
+        self.id.clone()
     }
 
-    fn handle(&self, message: &dyn Any) {
+    fn invoke(&self, message: &dyn Any) {
         (self.callback)(message);
     }
 }
@@ -226,7 +251,7 @@ impl<F: Fn(&dyn Any) + 'static> Handler<dyn Any> for AnyCallbackHandler<F> {
 /// This is the typed equivalent of `TypedMessageHandler`,
 /// but without runtime downcasting overhead.
 pub struct CallbackHandler<T, F: Fn(&T)> {
-    id: Ustr,
+    id: HandlerId,
     callback: F,
     _marker: PhantomData<T>,
 }
@@ -236,7 +261,7 @@ impl<T: 'static, F: Fn(&T) + 'static> CallbackHandler<T, F> {
     pub fn new<S: AsRef<str>>(id: Option<S>, callback: F) -> Self {
         let id_ustr = id.map_or_else(
             || generate_handler_id(&callback),
-            |s| Ustr::from(s.as_ref()),
+            |s| Ustr::from(s.as_ref()).into(),
         );
 
         Self {
@@ -247,12 +272,12 @@ impl<T: 'static, F: Fn(&T) + 'static> CallbackHandler<T, F> {
     }
 }
 
-impl<T: 'static, F: Fn(&T) + 'static> Handler<T> for CallbackHandler<T, F> {
-    fn id(&self) -> Ustr {
-        self.id
+impl<T: 'static, F: Fn(&T) + 'static> RoutedHandler<T> for CallbackHandler<T, F> {
+    fn routing_id(&self) -> HandlerId {
+        self.id.clone()
     }
 
-    fn handle(&self, message: &T) {
+    fn invoke(&self, message: &T) {
         (self.callback)(message);
     }
 }
@@ -266,10 +291,10 @@ impl<T, F: Fn(&T)> Debug for CallbackHandler<T, F> {
     }
 }
 
-fn generate_handler_id<F: ?Sized>(callback: &F) -> Ustr {
+fn generate_handler_id<F: ?Sized>(callback: &F) -> HandlerId {
     let callback_ptr = std::ptr::from_ref(callback);
     let uuid = UUID4::new();
-    Ustr::from(&format!("<{callback_ptr:?}>-{uuid}"))
+    HandlerId::transient(format!("<{callback_ptr:?}>-{uuid}"))
 }
 
 /// Compile-time type-safe message handler trait that takes ownership.
@@ -305,7 +330,25 @@ impl<T, H: IntoHandler<T>> IntoHandler<T> for Rc<H> {
 /// Uses `Rc` intentionally (not `Arc`) for single-threaded use within each
 /// async runtime. The `MessageBus` uses thread-local storage to ensure each
 /// thread gets its own handlers.
-pub struct TypedIntoHandler<T: 'static>(pub Rc<dyn IntoHandler<T>>);
+pub struct TypedIntoHandler<T: 'static>(pub Rc<dyn RoutedIntoHandler<T>>);
+
+/// Owning message handler with a potentially short-lived routing identity.
+pub trait RoutedIntoHandler<T>: 'static {
+    fn routing_id(&self) -> HandlerId;
+    fn invoke(&self, message: T);
+}
+
+struct NamedIntoHandler<H>(H);
+
+impl<T, H: IntoHandler<T>> RoutedIntoHandler<T> for NamedIntoHandler<H> {
+    fn routing_id(&self) -> HandlerId {
+        self.0.id().into()
+    }
+
+    fn invoke(&self, message: T) {
+        self.0.handle(message);
+    }
+}
 
 impl<T: 'static> Clone for TypedIntoHandler<T> {
     fn clone(&self) -> Self {
@@ -316,6 +359,10 @@ impl<T: 'static> Clone for TypedIntoHandler<T> {
 impl<T: 'static> TypedIntoHandler<T> {
     /// Creates a new typed into handler from any type implementing `IntoHandler<T>`.
     pub fn new<H: IntoHandler<T>>(handler: H) -> Self {
+        Self::from_routed(NamedIntoHandler(handler))
+    }
+
+    fn from_routed<H: RoutedIntoHandler<T>>(handler: H) -> Self {
         Self(Rc::new(handler))
     }
 
@@ -324,7 +371,7 @@ impl<T: 'static> TypedIntoHandler<T> {
     where
         F: Fn(T) + 'static,
     {
-        Self::new(IntoCallbackHandler::new(None::<&str>, callback))
+        Self::from_routed(IntoCallbackHandler::new(None::<&str>, callback))
     }
 
     /// Creates a new typed into handler from a callback function with a custom ID.
@@ -332,24 +379,24 @@ impl<T: 'static> TypedIntoHandler<T> {
     where
         F: Fn(T) + 'static,
     {
-        Self::new(IntoCallbackHandler::new(Some(id), callback))
+        Self::from_routed(IntoCallbackHandler::new(Some(id), callback))
     }
 
     /// Returns the handler ID.
-    pub fn id(&self) -> Ustr {
-        self.0.id()
+    pub fn id(&self) -> HandlerId {
+        self.0.routing_id()
     }
 
     /// Handles a message by delegating to the inner handler, taking ownership.
     pub fn handle(&self, message: T) {
-        self.0.handle(message);
+        self.0.invoke(message);
     }
 }
 
 impl<T: 'static> Debug for TypedIntoHandler<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct(stringify!(TypedIntoHandler))
-            .field("id", &self.0.id())
+            .field("id", &self.id())
             .field("type", &std::any::type_name::<T>())
             .finish()
     }
@@ -357,7 +404,7 @@ impl<T: 'static> Debug for TypedIntoHandler<T> {
 
 impl<T: 'static> PartialEq for TypedIntoHandler<T> {
     fn eq(&self, other: &Self) -> bool {
-        self.0.id() == other.0.id()
+        self.id() == other.id()
     }
 }
 
@@ -365,7 +412,7 @@ impl<T: 'static> Eq for TypedIntoHandler<T> {}
 
 impl<T: 'static> std::hash::Hash for TypedIntoHandler<T> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.0.id().hash(state);
+        self.id().hash(state);
     }
 }
 
@@ -373,7 +420,7 @@ impl<T: 'static> std::hash::Hash for TypedIntoHandler<T> {
 ///
 /// This is the ownership-based equivalent of `CallbackHandler`.
 pub struct IntoCallbackHandler<T, F: Fn(T)> {
-    id: Ustr,
+    id: HandlerId,
     callback: F,
     _marker: PhantomData<T>,
 }
@@ -383,7 +430,7 @@ impl<T: 'static, F: Fn(T) + 'static> IntoCallbackHandler<T, F> {
     pub fn new<S: AsRef<str>>(id: Option<S>, callback: F) -> Self {
         let id_ustr = id.map_or_else(
             || generate_handler_id(&callback),
-            |s| Ustr::from(s.as_ref()),
+            |s| Ustr::from(s.as_ref()).into(),
         );
 
         Self {
@@ -394,12 +441,12 @@ impl<T: 'static, F: Fn(T) + 'static> IntoCallbackHandler<T, F> {
     }
 }
 
-impl<T: 'static, F: Fn(T) + 'static> IntoHandler<T> for IntoCallbackHandler<T, F> {
-    fn id(&self) -> Ustr {
-        self.id
+impl<T: 'static, F: Fn(T) + 'static> RoutedIntoHandler<T> for IntoCallbackHandler<T, F> {
+    fn routing_id(&self) -> HandlerId {
+        self.id.clone()
     }
 
-    fn handle(&self, message: T) {
+    fn invoke(&self, message: T) {
         (self.callback)(message);
     }
 }
@@ -420,6 +467,18 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+
+    #[test]
+    fn automatically_generated_routing_ids_do_not_enter_the_intern_pool() {
+        let borrowed = TypedHandler::from(|_: &u64| {});
+        let owned = TypedIntoHandler::from(|_: u64| {});
+        let any = ShareableMessageHandler::from_any(|_| {});
+        let downcast = ShareableMessageHandler::from_typed(|_: &u64| {});
+
+        for id in [borrowed.id(), owned.id(), any.id(), downcast.id()] {
+            assert!(Ustr::from_existing(id.as_str()).is_none());
+        }
+    }
 
     #[rstest]
     fn test_typed_handler_from_fn() {
@@ -461,14 +520,14 @@ mod tests {
             })
             .collect::<Vec<_>>();
 
-        assert_eq!(ids.iter().copied().collect::<HashSet<_>>().len(), ids.len());
+        assert_eq!(ids.iter().collect::<HashSet<_>>().len(), ids.len());
     }
 
     #[rstest]
     fn test_typed_handler_with_custom_id() {
         let handler = TypedHandler::from_with_id("custom-id", |_msg: &i32| {});
 
-        assert_eq!(handler.id(), "custom-id");
+        assert_eq!(handler.id().as_str(), "custom-id");
     }
 
     #[rstest]
@@ -576,6 +635,6 @@ mod tests {
         typed.handle(&42);
 
         assert_eq!(*handler.call_count.borrow(), 1);
-        assert_eq!(typed.id(), Ustr::from("from-rc-test"));
+        assert_eq!(typed.id().as_str(), "from-rc-test");
     }
 }

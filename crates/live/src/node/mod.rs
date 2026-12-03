@@ -85,14 +85,7 @@
 //! scheduling can delay dispatch further; the timer does not guarantee a maximum delay.
 
 use std::{
-    any::Any,
-    collections::VecDeque,
-    fmt::Debug,
-    future::Future,
-    pin::Pin,
-    rc::Rc,
-    sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
+    any::Any, collections::VecDeque, fmt::Debug, future::Future, pin::Pin, rc::Rc, time::Duration,
 };
 
 use anyhow::Context;
@@ -149,7 +142,9 @@ use crate::{
 pub mod builder;
 pub mod config;
 
+mod hosted_receipts;
 mod metrics;
+mod ownership;
 mod queue;
 mod reconciliation;
 mod state;
@@ -160,8 +155,10 @@ pub mod plugin;
 use builder::ExternalMessageBusIngress;
 pub use builder::LiveNodeBuilder;
 use config::{LiveNodeConfig, PluginConfig, live_deadline, validate_live_environment};
+pub use hosted_receipts::HostedOrderReceipts;
 pub use metrics::{RunnerChannelMetricsSnapshot, RunnerMetricsDelta, RunnerMetricsSnapshot};
 use metrics::{RunnerChannelQueueDepths, RunnerMetrics};
+use ownership::ProcessOwner;
 use queue::{QueueMonitor, QueueStateTransition};
 use reconciliation::{
     OpenOrderReportCollection, OpenOrderReportTask, PositionFillReportResult, PositionReportTask,
@@ -178,8 +175,6 @@ pub use state::{LiveNodeHandle, NodeRunMode, NodeState};
 /// which shows up as lapsed heartbeats and reconnects rather than as backpressure.
 const DISPATCHES_PER_YIELD: usize = 64;
 
-static NODE_PROCESS_OWNED: AtomicBool = AtomicBool::new(false);
-
 type StreamProcessorCallback = dyn Fn(&dyn Any, &serde_json::Value) -> anyhow::Result<()> + 'static;
 
 struct StreamProcessor(Box<StreamProcessorCallback>);
@@ -195,8 +190,8 @@ impl Debug for StreamProcessor {
 /// Provides a simplified interface for running live systems
 /// with automatic client management and lifecycle handling.
 ///
-/// Only one live node may exist per process. Drop the node before building another, including
-/// after disposal, because retained nodes can still access thread-local messaging.
+/// A process-owned node is exclusive. Hosts can instead build one hosted node per dedicated
+/// thread, with independent thread-local messaging and host-owned signal handling.
 #[derive(Debug)]
 pub struct LiveNode {
     kernel: NautilusKernel,
@@ -205,6 +200,7 @@ pub struct LiveNode {
     config: LiveNodeConfig,
     handle: LiveNodeHandle,
     exec_manager: ExecutionManager,
+    hosted_receipts: HostedOrderReceipts,
     exec_clients: Vec<LiveExecutionClient>,
     socket_registry: SocketReconnectRegistry,
     cache_database_factory: Option<Box<dyn CacheDatabaseFactory>>,
@@ -240,6 +236,7 @@ impl LiveNode {
             exec_manager.register_submission_retention(client);
         }
 
+        let hosted_receipts = HostedOrderReceipts::new(kernel.cache.clone());
         Self {
             kernel,
             runner: Some(runner),
@@ -247,6 +244,7 @@ impl LiveNode {
             config,
             handle,
             exec_manager,
+            hosted_receipts,
             exec_clients,
             socket_registry,
             cache_database_factory,
@@ -321,6 +319,7 @@ impl LiveNode {
             exec_manager_config,
         )?;
 
+        let hosted_receipts = HostedOrderReceipts::new(kernel.cache.clone());
         let node = Self {
             kernel,
             runner: Some(runner),
@@ -328,6 +327,7 @@ impl LiveNode {
             config,
             handle,
             exec_manager,
+            hosted_receipts,
             exec_clients: Vec::new(),
             socket_registry: SocketReconnectRegistry::default(),
             cache_database_factory: None,
@@ -347,13 +347,7 @@ impl LiveNode {
     }
 
     pub(crate) fn acquire_process() -> anyhow::Result<Rc<ProcessOwner>> {
-        anyhow::ensure!(
-            NODE_PROCESS_OWNED
-                .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-                .is_ok(),
-            "A LiveNode already exists or is being built in this process. Drop it before building another LiveNode"
-        );
-        Ok(Rc::new(ProcessOwner(())))
+        ProcessOwner::acquire(NodeRunMode::Owned)
     }
 
     /// Loads and registers plug-ins declared on the node config.
@@ -395,6 +389,12 @@ impl LiveNode {
     #[must_use]
     pub fn handle(&self) -> LiveNodeHandle {
         self.handle.clone()
+    }
+
+    /// Returns the acknowledgement channel for orders applied by the hosted caller.
+    #[must_use]
+    pub fn hosted_order_receipts(&self) -> HostedOrderReceipts {
+        self.hosted_receipts.clone()
     }
 
     /// Adds a callback for supported typed external messages.
@@ -1114,6 +1114,10 @@ impl LiveNode {
     /// Returns an error if the node fails to start, encounters a runtime error, or shuts down
     /// with retained submissions unresolved at the end of `delay_post_stop`.
     pub async fn run_with_mode(&mut self, mode: NodeRunMode) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self._process_owner.mode.owns_signals() || !mode.owns_signals(),
+            "LIVE_NODE_HOSTED_SIGNAL_OWNERSHIP"
+        );
         if self.state().is_running() {
             anyhow::bail!("Already running");
         }
@@ -1682,6 +1686,7 @@ impl LiveNode {
                 // Maintenance dispatcher (before event processing to avoid
                 // starvation). See module docs for design rationale.
                 _ = maintenance_timer.tick(), if is_running => {
+                    self.hosted_receipts.flush(&mut self.exec_manager);
                     let maintenance_start = dst::time::Instant::now();
                     metrics.publish_queue_depths(
                         RunnerChannelQueueDepths::from_receivers(
@@ -2174,6 +2179,7 @@ impl LiveNode {
     }
 
     fn process_exec_command(&mut self, message: DispatchMessage<TradingCommandMessage>) {
+        self.hosted_receipts.flush(&mut self.exec_manager);
         message.dispatch_trading(|message| {
             if message.endpoint() == MessagingSwitchboard::exec_engine_execute() {
                 self.observe_exec_command_before_dispatch(message.command());
@@ -2545,6 +2551,7 @@ impl LiveNode {
     }
 
     async fn finalize_stop(&mut self) -> anyhow::Result<()> {
+        self.hosted_receipts.flush(&mut self.exec_manager);
         // Capture recovery at the grace-period boundary, before disconnection can queue more
         // evidence. A later drain must not turn incomplete recovery into a successful shutdown.
         let unresolved_submissions = self.exec_manager.unresolved_submission_ids();
@@ -3162,15 +3169,6 @@ enum SocketReconnectDispatchOutcome {
     UnknownClient,
     UnknownEndpoint,
     AmbiguousEndpoint,
-}
-
-#[derive(Debug)]
-pub(crate) struct ProcessOwner(());
-
-impl Drop for ProcessOwner {
-    fn drop(&mut self) {
-        NODE_PROCESS_OWNED.store(false, Ordering::Release);
-    }
 }
 
 fn record_runner_dispatch(

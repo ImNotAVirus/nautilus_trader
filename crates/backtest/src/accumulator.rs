@@ -100,6 +100,9 @@ impl TimeEventAccumulator {
         set_time: bool,
     ) {
         let events = clock.advance_time(to_time_ns, set_time);
+        if events.is_empty() {
+            return;
+        }
         let handlers = clock.match_handlers(events);
         for handler in handlers {
             self.push(handler);

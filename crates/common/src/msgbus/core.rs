@@ -109,10 +109,9 @@ use nautilus_model::{
     position::Position,
 };
 use smallvec::SmallVec;
-use ustr::Ustr;
 
 use super::{
-    HAS_EXTERNAL_EGRESS, ShareableMessageHandler,
+    HAS_EXTERNAL_EGRESS, HandlerId, ShareableMessageHandler,
     backing::MessageBusExternalEgress,
     config::MessageBusConfig,
     matching::is_matching_backtracking,
@@ -141,7 +140,7 @@ pub struct Subscription {
     /// The shareable message handler for the subscription.
     pub handler: ShareableMessageHandler,
     /// Store a copy of the handler ID for faster equality checks.
-    pub handler_id: Ustr,
+    pub handler_id: HandlerId,
     /// The pattern for the subscription.
     pub pattern: MStr<Pattern>,
     /// The priority for the subscription determines the ordering of handlers receiving
@@ -159,7 +158,7 @@ impl Subscription {
         priority: Option<u32>,
     ) -> Self {
         Self {
-            handler_id: handler.0.id(),
+            handler_id: handler.id(),
             pattern,
             handler,
             priority: priority.unwrap_or(0),
@@ -1294,10 +1293,10 @@ mod tests {
         let topic = pattern;
         let subs = msgbus.borrow_mut().matching_subscriptions(topic);
         assert_eq!(subs.len(), 4);
-        assert_eq!(subs[0].handler_id, handler_id4);
-        assert_eq!(subs[1].handler_id, handler_id3);
-        assert_eq!(subs[2].handler_id, handler_id1);
-        assert_eq!(subs[3].handler_id, handler_id2);
+        assert_eq!(subs[0].handler_id.as_str(), handler_id4.as_str());
+        assert_eq!(subs[1].handler_id.as_str(), handler_id3.as_str());
+        assert_eq!(subs[2].handler_id.as_str(), handler_id1.as_str());
+        assert_eq!(subs[3].handler_id.as_str(), handler_id2.as_str());
     }
 
     #[rstest]
@@ -1432,8 +1431,8 @@ mod tests {
 
         let matches = msgbus.borrow_mut().matching_subscriptions(topic);
         assert_eq!(matches.len(), 2);
-        assert_eq!(matches[0].handler_id, Ustr::from("3"));
-        assert_eq!(matches[1].handler_id, Ustr::from("1"));
+        assert_eq!(matches[0].handler_id.as_str(), "3");
+        assert_eq!(matches[1].handler_id.as_str(), "1");
     }
 
     #[rstest]

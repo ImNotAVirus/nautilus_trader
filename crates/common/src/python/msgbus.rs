@@ -17,7 +17,7 @@
 //! [`PyMessageBus`] wrapper that routes Python events through the Rust
 //! thread-local [`MessageBus`] via the Any-based dispatch path.
 
-use std::{any::Any, fmt::Debug, rc::Rc, sync::LazyLock};
+use std::{any::Any, fmt::Debug, sync::LazyLock};
 
 use ahash::AHashMap;
 use nautilus_core::{
@@ -344,7 +344,7 @@ impl Handler<dyn Any> for PyCallableHandler {
 
 fn make_handler(py: Python<'_>, callable: Py<PyAny>) -> PyResult<ShareableMessageHandler> {
     let handler = PyCallableHandler::new(py, callable)?;
-    Ok(TypedHandler(Rc::new(handler) as Rc<dyn Handler<dyn Any>>))
+    Ok(TypedHandler::new(handler))
 }
 
 /// Python message bus backed by the Rust thread-local [`MessageBus`].

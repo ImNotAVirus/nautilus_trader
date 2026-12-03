@@ -16,7 +16,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Configuration for `OrderMatchingEngine` instances.
-#[derive(Debug, Clone, Deserialize, Serialize, bon::Builder)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, bon::Builder)]
 #[serde(default, deny_unknown_fields)]
 pub struct OrderMatchingEngineConfig {
     #[builder(default = true)]

@@ -316,14 +316,14 @@ pub fn get_typed_into_message_saving_handler<T: 'static>(
 // These wrap AnySavingHandler in thread_local for simpler test usage.
 
 thread_local! {
-    static SAVING_HANDLERS: RefCell<AHashMap<Ustr, Box<dyn std::any::Any>>> = RefCell::new(AHashMap::new());
+    static SAVING_HANDLERS: RefCell<AHashMap<super::HandlerId, Box<dyn std::any::Any>>> = RefCell::new(AHashMap::new());
 }
 
 /// Creates a message saving handler and stores it for later retrieval.
 #[must_use]
 pub fn get_message_saving_handler<T: Clone + 'static>(id: Option<Ustr>) -> ShareableMessageHandler {
     let (handler, saver) = get_any_saving_handler::<T>(id);
-    let handler_id = handler.0.id();
+    let handler_id = handler.id();
     SAVING_HANDLERS.with(|handlers| {
         handlers.borrow_mut().insert(handler_id, Box::new(saver));
     });
@@ -333,7 +333,7 @@ pub fn get_message_saving_handler<T: Clone + 'static>(id: Option<Ustr>) -> Share
 /// Retrieves saved messages from a handler created by `get_message_saving_handler`.
 #[must_use]
 pub fn get_saved_messages<T: Clone + 'static>(handler: &ShareableMessageHandler) -> Vec<T> {
-    let handler_id = handler.0.id();
+    let handler_id = handler.id();
     SAVING_HANDLERS.with(|handlers| {
         let handlers = handlers.borrow();
         if let Some(saver) = handlers.get(&handler_id)

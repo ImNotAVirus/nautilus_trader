@@ -413,7 +413,13 @@ impl DataCommandSender for SyncDataCommandSender {
 /// Drain all buffered data commands, dispatching each to the data engine.
 pub fn drain_data_cmd_queue() {
     DATA_CMD_QUEUE.with(|q| {
-        let commands: Vec<DataCommand> = q.borrow_mut().drain(..).collect();
+        let commands: Vec<DataCommand> = {
+            let mut queue = q.borrow_mut();
+            if queue.is_empty() {
+                return;
+            }
+            queue.drain(..).collect()
+        };
         let endpoint = MessagingSwitchboard::data_engine_execute();
         for cmd in commands {
             msgbus::send_data_command(endpoint, cmd);
@@ -634,7 +640,13 @@ impl TradingCommandSender for SyncTradingCommandSender {
 /// Drains all buffered trading commands to their direct endpoints.
 pub fn drain_trading_cmd_queue() {
     TRADING_CMD_QUEUE.with(|q| {
-        let messages: Vec<TradingCommandMessage> = q.borrow_mut().drain(..).collect();
+        let messages: Vec<TradingCommandMessage> = {
+            let mut queue = q.borrow_mut();
+            if queue.is_empty() {
+                return;
+            }
+            queue.drain(..).collect()
+        };
         for message in messages {
             dispatch_trading_cmd(message);
         }

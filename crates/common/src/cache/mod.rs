@@ -26,7 +26,10 @@ pub mod refs;
 mod bounded;
 mod error;
 mod index;
+mod order_status;
 mod position;
+mod terminal;
+pub use terminal::{has_final_order_report, is_terminal_order};
 
 #[cfg(test)]
 mod tests;
@@ -3330,6 +3333,55 @@ impl Cache {
             }
         }
 
+        self.finish_closed_order_purge(&purged_client_order_ids, affected_order_list_ids);
+    }
+
+    /// Purges only the explicitly selected closed orders and their empty lists.
+    /// Live linked orders are preserved. This only edits the in-memory cache;
+    /// the caller owns the durable-history acknowledgement and retained IDs.
+    /// Money Machine local patch, pinned to the upstream 0.62.0 cache contract.
+    pub fn purge_closed_order_set(
+        &mut self,
+        targets: &std::collections::BTreeSet<ClientOrderId>,
+    ) -> (usize, usize) {
+        let mut affected = AHashSet::new();
+        let mut purged = AHashSet::new();
+        for id in targets {
+            let candidate = self.orders.get(id).and_then(|cell| {
+                let order = cell.borrow();
+                if !is_terminal_order(&order)
+                    || order.linked_order_ids().is_some_and(|linked| {
+                        linked.iter().any(|other| {
+                            self.orders
+                                .get(other)
+                                .is_some_and(|cell| !is_terminal_order(&cell.borrow()))
+                        })
+                    })
+                {
+                    return None;
+                }
+                Some(order.order_list_id())
+            });
+            let Some(list) = candidate else {
+                continue;
+            };
+            if let Some(list) = list {
+                affected.insert(list);
+            }
+            if self.purge_order_except_aliases(*id) {
+                purged.insert(*id);
+            }
+        }
+        let lists = self.finish_closed_order_purge(&purged, affected);
+        (purged.len(), lists)
+    }
+
+    fn finish_closed_order_purge(
+        &mut self,
+        purged_client_order_ids: &AHashSet<ClientOrderId>,
+        affected_order_list_ids: AHashSet<OrderListId>,
+    ) -> usize {
+        let mut removed_lists = 0;
         if !purged_client_order_ids.is_empty() {
             self.index
                 .venue_order_ids
@@ -3345,10 +3397,12 @@ impl Cache {
 
                 if all_purged {
                     self.order_lists.remove(&order_list_id);
+                    removed_lists += 1;
                     log::info!("Purged {order_list_id}");
                 }
             }
         }
+        removed_lists
     }
 
     /// Purges all closed positions from the cache that are older than `buffer_secs`.

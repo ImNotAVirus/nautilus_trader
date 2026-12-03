@@ -78,6 +78,7 @@ macro_rules! define_switchboard {
         /// Represents a switchboard of built-in messaging endpoint names.
         #[derive(Clone, Debug)]
         pub struct MessagingSwitchboard {
+            custom_topics: AHashMap<DataType, MStr<Topic>>,
             $(
                 $field: AHashMap<$key_ty, MStr<Topic>>,
             )*
@@ -96,6 +97,7 @@ macro_rules! define_switchboard {
             /// Creates a new default [`MessagingSwitchboard`] instance.
             fn default() -> Self {
                 Self {
+                    custom_topics: AHashMap::new(),
                     $(
                         $field: AHashMap::new(),
                     )*
@@ -361,10 +363,6 @@ macro_rules! define_switchboard {
 }
 
 define_switchboard! {
-    custom_topics: DataType,
-    get_custom_topic(data_type: &DataType) -> data_type.clone(),
-    "data.{}", data_type.topic();
-
     instruments_topics: Venue,
     get_instruments_topic(venue: Venue) -> venue,
     "data.instrument.{}", venue;
@@ -480,6 +478,18 @@ define_switchboard! {
 }
 
 impl MessagingSwitchboard {
+    /// Resolves a custom topic without copying its descriptor on a cache hit.
+    #[must_use]
+    pub fn get_custom_topic(&mut self, data_type: &DataType) -> MStr<Topic> {
+        if let Some(topic) = self.custom_topics.get(data_type) {
+            return *topic;
+        }
+        *self
+            .custom_topics
+            .entry(data_type.clone())
+            .or_insert_with(|| format!("data.{}", data_type.topic()).into())
+    }
+
     #[inline]
     fn pipeline_topic(&mut self, live: MStr<Topic>) -> MStr<Topic> {
         *self.pipeline_topics.entry(live).or_insert_with(|| {

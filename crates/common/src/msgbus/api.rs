@@ -75,7 +75,7 @@ use crate::messages::{
 pub fn register_any(endpoint: MStr<Endpoint>, handler: ShareableMessageHandler) {
     log::debug!(
         "Registering endpoint '{endpoint}' with handler ID {}",
-        handler.0.id(),
+        handler.id(),
     );
     get_message_bus()
         .borrow_mut()
@@ -703,7 +703,7 @@ pub fn unsubscribe_position_events(pattern: MStr<Pattern>, handler: &TypedHandle
 }
 
 /// Removes a specific order event handler by pattern and handler ID.
-pub fn remove_order_event_handler(pattern: MStr<Pattern>, handler_id: Ustr) {
+pub fn remove_order_event_handler(pattern: MStr<Pattern>, handler_id: super::HandlerId) {
     get_message_bus()
         .borrow_mut()
         .router_order_events
@@ -711,7 +711,7 @@ pub fn remove_order_event_handler(pattern: MStr<Pattern>, handler_id: Ustr) {
 }
 
 /// Removes a specific position event handler by pattern and handler ID.
-pub fn remove_position_event_handler(pattern: MStr<Pattern>, handler_id: Ustr) {
+pub fn remove_position_event_handler(pattern: MStr<Pattern>, handler_id: super::HandlerId) {
     get_message_bus()
         .borrow_mut()
         .router_position_events
@@ -819,7 +819,7 @@ pub fn unsubscribe_defi_flash(pattern: MStr<Pattern>, handler: &TypedHandler<Poo
 pub fn unsubscribe_any(pattern: MStr<Pattern>, handler: &ShareableMessageHandler) {
     log::debug!("Unsubscribing {handler:?} from pattern '{pattern}'");
 
-    let handler_id = handler.0.id();
+    let handler_id = handler.id();
     let bus_rc = get_message_bus();
     let mut bus = bus_rc.borrow_mut();
 
@@ -959,7 +959,7 @@ pub fn publish_any(topic: MStr<Topic>, message: &dyn Any) {
     }
 
     for handler in &handlers {
-        handler.0.handle(message);
+        handler.handle(message);
     }
 
     handlers.clear(); // Release refs before restore
@@ -1002,7 +1002,7 @@ pub fn try_publish_any(topic: MStr<Topic>, message: &dyn Any) -> bool {
     drop(bus);
 
     for handler in &handlers {
-        handler.0.handle(message);
+        handler.handle(message);
     }
 
     handlers.clear(); // Release refs before restore
@@ -1342,7 +1342,7 @@ pub fn send_any(endpoint: MStr<Endpoint>, message: &dyn Any) {
     };
 
     if let Some(handler) = handler {
-        handler.0.handle(message);
+        handler.handle(message);
     } else {
         log::error!("send_any: no registered endpoint '{endpoint}'");
     }
@@ -1363,7 +1363,7 @@ pub fn send_any_value<T: 'static>(endpoint: MStr<Endpoint>, message: &T) {
     };
 
     if let Some(handler) = handler {
-        handler.0.handle(message);
+        handler.handle(message);
     } else {
         log::error!("send_any_value: no registered endpoint '{endpoint}'");
     }
@@ -1383,17 +1383,17 @@ pub fn send_response(correlation_id: &UUID4, message: &DataResponse) {
 
     if let Some(handler) = handler {
         match message {
-            DataResponse::Data(resp) => handler.0.handle(resp),
-            DataResponse::Instrument(resp) => handler.0.handle(resp.as_ref()),
-            DataResponse::Instruments(resp) => handler.0.handle(resp),
-            DataResponse::Book(resp) => handler.0.handle(resp),
-            DataResponse::BookDeltas(resp) => handler.0.handle(resp),
-            DataResponse::BookDepth(resp) => handler.0.handle(resp),
-            DataResponse::Quotes(resp) => handler.0.handle(resp),
-            DataResponse::Trades(resp) => handler.0.handle(resp),
-            DataResponse::FundingRates(resp) => handler.0.handle(resp),
-            DataResponse::ForwardPrices(resp) => handler.0.handle(resp),
-            DataResponse::Bars(resp) => handler.0.handle(resp),
+            DataResponse::Data(resp) => handler.handle(resp),
+            DataResponse::Instrument(resp) => handler.handle(resp.as_ref()),
+            DataResponse::Instruments(resp) => handler.handle(resp),
+            DataResponse::Book(resp) => handler.handle(resp),
+            DataResponse::BookDeltas(resp) => handler.handle(resp),
+            DataResponse::BookDepth(resp) => handler.handle(resp),
+            DataResponse::Quotes(resp) => handler.handle(resp),
+            DataResponse::Trades(resp) => handler.handle(resp),
+            DataResponse::FundingRates(resp) => handler.handle(resp),
+            DataResponse::ForwardPrices(resp) => handler.handle(resp),
+            DataResponse::Bars(resp) => handler.handle(resp),
         }
     } else {
         log::error!("send_response: handler not found for correlation_id '{correlation_id}'");

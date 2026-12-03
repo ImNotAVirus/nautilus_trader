@@ -49,6 +49,16 @@ impl Debug for IdsGenerator {
 }
 
 impl IdsGenerator {
+    /// Export the deterministic counters without copying cache ownership.
+    pub const fn checkpoint_counts(&self) -> [usize; 3] {
+        [self.position_count, self.order_count, self.execution_count]
+    }
+
+    /// Restore counters from the same instrument/venue binding.
+    pub const fn restore_checkpoint_counts(&mut self, counts: [usize; 3]) {
+        [self.position_count, self.order_count, self.execution_count] = counts;
+    }
+
     pub const fn new(
         venue: Venue,
         oms_type: OmsType,

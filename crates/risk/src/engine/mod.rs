@@ -56,7 +56,6 @@ use nautilus_model::{
 };
 use nautilus_portfolio::Portfolio;
 use rust_decimal::Decimal;
-use ustr::Ustr;
 
 // Returns cash and wallet accounts for sell-balance checks; margin and betting accounts
 // follow their own sell paths.
@@ -285,13 +284,12 @@ impl RiskEngine {
             }) as Box<dyn Fn(TradingCommand)>
         };
 
-        Throttler::new(
+        Throttler::new_embedded_dropping(
             config.max_order_submit,
             clock,
             "ORDER_SUBMIT_THROTTLER",
             success_handler,
-            Some(failure_handler),
-            Ustr::from(UUID4::new().as_str()),
+            failure_handler,
         )
     }
 
@@ -329,13 +327,12 @@ impl RiskEngine {
             }) as Box<dyn Fn(ModifyOrder)>
         };
 
-        Throttler::new(
+        Throttler::new_embedded_dropping(
             config.max_order_modify,
             clock,
             "ORDER_MODIFY_THROTTLER",
             success_handler,
-            Some(failure_handler),
-            Ustr::from(UUID4::new().as_str()),
+            failure_handler,
         )
     }
 

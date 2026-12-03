@@ -95,6 +95,9 @@ impl TimeEventAccumulator {
     /// Advance the given clock to the `to_time_ns` and push events to the heap.
     pub fn advance_clock(&mut self, clock: &mut TestClock, to_time_ns: UnixNanos, set_time: bool) {
         let events = clock.advance_time(to_time_ns, set_time);
+        if events.is_empty() {
+            return;
+        }
         let handlers = clock.match_handlers(events);
         for handler in handlers {
             self.push(handler);

@@ -31,7 +31,7 @@ use nautilus_common::{
         },
     },
     msgbus::{
-        self, MessagingSwitchboard, TypedHandler, TypedIntoHandler,
+        self, HandlerId, MessagingSwitchboard, TypedHandler, TypedIntoHandler,
         switchboard::{
             get_event_order_topic, get_order_canceled_topic, get_quotes_topic, get_trades_topic,
         },
@@ -47,7 +47,6 @@ use nautilus_model::{
     orders::{LimitOrder, MarketOrder, Order, OrderAny},
     types::{Price, Quantity},
 };
-use ustr::Ustr;
 
 use super::{PendingMessage, handlers::OrderEmulatorOnEventHandler};
 use crate::{
@@ -142,8 +141,8 @@ impl OrderEmulator {
             }
         });
 
-        let on_event_handler = TypedHandler::new(OrderEmulatorOnEventHandler::new(
-            Ustr::from(UUID4::new().as_str()),
+        let on_event_handler = TypedHandler::from_routed(OrderEmulatorOnEventHandler::new(
+            HandlerId::transient(UUID4::new().as_str()),
             weak,
             WeakCell::from(Rc::downgrade(&pending_messages)),
         ));

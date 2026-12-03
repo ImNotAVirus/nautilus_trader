@@ -26,9 +26,9 @@ use std::{
 
 use indexmap::IndexMap;
 use smallvec::SmallVec;
-use ustr::Ustr;
 
 use super::{
+    HandlerId,
     matching::is_matching_backtracking,
     mstr::{MStr, Pattern, Topic},
     typed_handler::TypedHandler,
@@ -42,7 +42,7 @@ pub struct TypedSubscription<T: 'static> {
     /// The typed message handler.
     pub handler: TypedHandler<T>,
     /// Cached handler ID for faster equality checks.
-    pub handler_id: Ustr,
+    pub handler_id: HandlerId,
     /// The pattern for matching topics.
     pub pattern: MStr<Pattern>,
     /// Higher priority handlers receive messages first.
@@ -221,7 +221,8 @@ impl<T: 'static> TopicRouter<T> {
     }
 
     /// Removes a specific handler from a pattern by handler ID.
-    pub fn remove_handler(&mut self, pattern: MStr<Pattern>, handler_id: Ustr) {
+    pub fn remove_handler(&mut self, pattern: MStr<Pattern>, handler_id: impl Into<HandlerId>) {
+        let handler_id = handler_id.into();
         if let Some(idx) = self
             .subscriptions
             .iter()
@@ -391,6 +392,7 @@ mod tests {
     };
 
     use rstest::rstest;
+    use ustr::Ustr;
 
     use super::*;
 

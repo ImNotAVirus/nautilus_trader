@@ -38,6 +38,7 @@
 
 pub mod config;
 pub mod core;
+mod handler_id;
 pub mod matching;
 pub mod message;
 pub mod mstr;
@@ -46,6 +47,8 @@ pub mod switchboard;
 pub mod typed_endpoints;
 pub mod typed_handler;
 pub mod typed_router;
+
+pub use handler_id::HandlerId;
 
 pub(crate) mod external;
 
@@ -90,8 +93,8 @@ pub use self::{
     switchboard::MessagingSwitchboard,
     typed_endpoints::{EndpointMap, IntoEndpointMap},
     typed_handler::{
-        CallbackHandler, Handler, IntoHandler, ShareableMessageHandler, TypedHandler,
-        TypedIntoHandler,
+        CallbackHandler, Handler, IntoHandler, RoutedHandler, ShareableMessageHandler,
+        TypedHandler, TypedIntoHandler,
     },
     typed_router::{TopicRouter, TypedSubscription},
 };

@@ -108,7 +108,7 @@ pub const INLINE_ORDERS_PER_LEVEL: usize = 4;
 type OrderBucket = SmallVec<[RestingOrder; INLINE_ORDERS_PER_LEVEL]>;
 
 /// Identifies which per-side book a [`RestingOrder`] lives in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum BookKind {
     /// Plain `LIMIT` order in the limit book, keyed by limit price.
     Limit,
@@ -125,7 +125,7 @@ pub enum MatchAction {
 }
 
 /// Lightweight order information for matching/trigger checking.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RestingOrder {
     pub client_order_id: ClientOrderId,
     pub order_side: OrderSideSpecified,
@@ -240,7 +240,7 @@ impl From<&PassiveOrderAny> for RestingOrder {
 
 /// A generic order matching core. See module docs for ordering, modify,
 /// duplicate, and performance contracts.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct OrderMatchingCore {
     /// The instrument ID for the matching core.
     pub instrument_id: InstrumentId,

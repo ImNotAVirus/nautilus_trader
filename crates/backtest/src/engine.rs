@@ -93,6 +93,7 @@ use crate::{
 /// - Strategy and portfolio performance analysis.
 /// - Transition from backtesting to live trading.
 pub struct BacktestEngine {
+    restored_simulation: Option<UnixNanos>,
     kernel: NautilusKernel,
     instance_id: UUID4,
     config: BacktestEngineConfig,
@@ -122,6 +123,8 @@ pub struct BacktestEngine {
     backtest_end: Option<UnixNanos>,
     funding_error: Option<String>,
 }
+
+pub mod checkpoint;
 
 impl Debug for BacktestEngine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -160,6 +163,7 @@ impl BacktestEngine {
         }
 
         Ok(Self {
+            restored_simulation: None,
             kernel,
             instance_id,
             config,
@@ -739,12 +743,13 @@ impl BacktestEngine {
         let end_ns = end.unwrap_or_else(|| self.ts_last_data.unwrap_or(start_ns));
         anyhow::ensure!(start_ns <= end_ns, "start was > end");
         self.end_ns = end_ns;
-        self.last_ns = start_ns;
+        let initialize_at = if self.iteration == 0 { self.restored_simulation.unwrap_or(start_ns) } else { start_ns };
+        self.last_ns = initialize_at;
         self.last_module_ns = None;
 
         // Set all component clocks to start
         let clocks = self.collect_all_clocks();
-        Self::set_all_clocks_time(&clocks, start_ns);
+        Self::set_all_clocks_time(&clocks, initialize_at);
 
         // First-iteration initialization
         if self.iteration == 0 {
@@ -755,14 +760,16 @@ impl BacktestEngine {
             self.run_started = Some(UnixNanos::from(nanos_since_unix_epoch()));
             self.backtest_start = Some(start_ns);
 
-            for exchange in self.venues.values() {
-                let mut ex = exchange.borrow_mut();
-                ex.initialize_account();
-                ex.load_open_orders();
+            if self.restored_simulation.is_none() {
+                for exchange in self.venues.values() {
+                    let mut ex = exchange.borrow_mut();
+                    ex.initialize_account();
+                    ex.load_open_orders();
+                }
             }
 
             // Re-set clocks after account init
-            Self::set_all_clocks_time(&clocks, start_ns);
+            Self::set_all_clocks_time(&clocks, initialize_at);
 
             // Reset force stop flag
             self.force_stop = false;
@@ -773,7 +780,7 @@ impl BacktestEngine {
 
             // Set logging to static clock mode for deterministic timestamps
             logging_clock_set_static_mode();
-            logging_clock_set_static_time(start_ns.as_u64());
+            logging_clock_set_static_time(initialize_at.as_u64());
 
             // Start kernel, then stop before trader startup for event-store replay
             self.kernel.start();
@@ -994,6 +1001,7 @@ impl BacktestEngine {
     /// All stateful fields are reset to their initial value. Data and instruments
     /// persist across resets to enable repeated runs with different strategies.
     pub fn reset(&mut self) {
+        self.restored_simulation = None;
         log::debug!("Resetting");
 
         if self.kernel.trader.borrow().is_running() {

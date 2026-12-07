@@ -18,6 +18,7 @@ use std::{
     fmt::{Debug, Display, Write as _},
     hash::{Hash, Hasher},
     str::FromStr,
+    sync::Arc,
 };
 
 use indexmap::IndexMap;
@@ -163,7 +164,12 @@ fn params_to_topic_suffix(params: &Params) -> String {
 }
 
 /// Represents a data type including metadata.
-#[derive(Clone, Serialize)]
+///
+/// The parts are shared, so cloning a data type costs a reference count
+/// instead of copying its name, topic, identifier and metadata map. A streamed
+/// backtest clones one per published message, where those copies and their
+/// frees dominated the publication itself.
+#[derive(Clone)]
 #[cfg_attr(
     feature = "python",
     pyo3::pyclass(module = "nautilus_trader.model", from_py_object)
@@ -172,12 +178,24 @@ fn params_to_topic_suffix(params: &Params) -> String {
     feature = "python",
     pyo3_stub_gen::derive::gen_stub_pyclass(module = "nautilus_trader.model")
 )]
-pub struct DataType {
+pub struct DataType(Arc<DataTypeParts>);
+
+/// The immutable parts of a [`DataType`]. Serialized in place of the type
+/// itself, so the wire representation is unchanged.
+#[derive(Serialize)]
+#[serde(rename = "DataType")]
+struct DataTypeParts {
     type_name: String,
     metadata: Option<Params>,
     topic: String,
     hash: u64,
     identifier: Option<String>,
+}
+
+impl Serialize for DataType {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
 }
 
 impl<'de> Deserialize<'de> for DataType {
@@ -205,12 +223,10 @@ impl<'de> Deserialize<'de> for DataType {
             topic: Option<String>,
             identifier: Option<String>,
         ) -> anyhow::Result<DataType> {
-            let mut data_type = DataType::try_new(type_name, metadata, identifier)?;
-            if let Some(topic) = topic {
-                data_type.hash = calculate_hash(&topic);
-                data_type.topic = topic;
+            match topic {
+                Some(topic) => DataType::try_with_topic(type_name, topic, metadata, identifier),
+                None => DataType::try_new(type_name, metadata, identifier),
             }
-            Ok(data_type)
         }
 
         struct DataTypeVisitor;
@@ -337,12 +353,7 @@ impl DataType {
         metadata: Option<Params>,
         identifier: Option<String>,
     ) -> anyhow::Result<Self> {
-        anyhow::ensure!(
-            metadata
-                .as_ref()
-                .is_none_or(|metadata| !metadata.contains_key("identifier")),
-            "`identifier` is reserved for DataType catalog identity",
-        );
+        Self::reject_reserved_metadata(metadata.as_ref())?;
         let base_topic = if let Some(ref meta) = metadata {
             if meta.is_empty() {
                 type_name.to_string()
@@ -358,15 +369,47 @@ impl DataType {
                 format!("{base_topic}{IDENTIFIER_TOPIC_SUFFIX}{identifier}")
             });
 
-        let hash = calculate_hash(&topic);
+        Ok(Self::from_parts(type_name, metadata, topic, identifier))
+    }
 
-        Ok(Self {
+    /// Creates a [`DataType`] whose topic is given rather than derived, so a
+    /// persisted topic survives a round trip verbatim.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `metadata` contains the reserved `identifier` key.
+    fn try_with_topic(
+        type_name: &str,
+        topic: String,
+        metadata: Option<Params>,
+        identifier: Option<String>,
+    ) -> anyhow::Result<Self> {
+        Self::reject_reserved_metadata(metadata.as_ref())?;
+        Ok(Self::from_parts(type_name, metadata, topic, identifier))
+    }
+
+    fn reject_reserved_metadata(metadata: Option<&Params>) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            metadata.is_none_or(|metadata| !metadata.contains_key("identifier")),
+            "`identifier` is reserved for DataType catalog identity",
+        );
+        Ok(())
+    }
+
+    /// Assembles the shared parts, precomputing the topic hash.
+    fn from_parts(
+        type_name: &str,
+        metadata: Option<Params>,
+        topic: String,
+        identifier: Option<String>,
+    ) -> Self {
+        Self(Arc::new(DataTypeParts {
             type_name: type_name.to_owned(),
             metadata,
+            hash: calculate_hash(&topic),
             topic,
-            hash,
             identifier,
-        })
+        }))
     }
 
     /// Serializes to JSON for persistence (`type_name`, metadata, identifier; no topic, no hash).
@@ -378,16 +421,16 @@ impl DataType {
         let mut map = serde_json::Map::new();
         map.insert(
             "type_name".to_string(),
-            serde_json::Value::String(self.type_name.clone()),
+            serde_json::Value::String(self.0.type_name.clone()),
         );
         map.insert(
             "metadata".to_string(),
-            self.metadata.as_ref().map_or(serde_json::Value::Null, |m| {
+            self.0.metadata.as_ref().map_or(serde_json::Value::Null, |m| {
                 serde_json::to_value(m).unwrap_or(serde_json::Value::Null)
             }),
         );
 
-        if let Some(ref id) = self.identifier {
+        if let Some(ref id) = self.0.identifier {
             map.insert(
                 "identifier".to_string(),
                 serde_json::Value::String(id.clone()),
@@ -431,19 +474,19 @@ impl DataType {
     /// Returns the type name for the data type.
     #[must_use]
     pub fn type_name(&self) -> &str {
-        self.type_name.as_str()
+        self.0.type_name.as_str()
     }
 
     /// Returns the metadata for the data type.
     #[must_use]
     pub fn metadata(&self) -> Option<&Params> {
-        self.metadata.as_ref()
+        self.0.metadata.as_ref()
     }
 
     /// Returns a string representation of the metadata.
     #[must_use]
     pub fn metadata_str(&self) -> String {
-        self.metadata.as_ref().map_or_else(
+        self.0.metadata.as_ref().map_or_else(
             || "null".to_string(),
             |metadata| {
                 let mut entries = metadata.iter().collect::<Vec<_>>();
@@ -462,7 +505,7 @@ impl DataType {
     /// Returns metadata as a string-only map (e.g. for Arrow schema metadata).
     #[must_use]
     pub fn metadata_string_map(&self) -> Option<HashMap<String, String>> {
-        self.metadata.as_ref().map(|p| {
+        self.0.metadata.as_ref().map(|p| {
             p.iter()
                 .map(|(k, v)| (k.clone(), value_to_topic_string(v)))
                 .collect()
@@ -472,19 +515,19 @@ impl DataType {
     /// Returns the precomputed hash for this data type.
     #[must_use]
     pub fn precomputed_hash(&self) -> u64 {
-        self.hash
+        self.0.hash
     }
 
     /// Returns the messaging topic for the data type.
     #[must_use]
     pub fn topic(&self) -> &str {
-        self.topic.as_str()
+        self.0.topic.as_str()
     }
 
     /// Returns the optional catalog path identifier.
     #[must_use]
     pub fn identifier(&self) -> Option<&str> {
-        self.identifier.as_deref()
+        self.0.identifier.as_deref()
     }
 
     /// Returns an optional [`InstrumentId`] parsed from the metadata.
@@ -494,6 +537,7 @@ impl DataType {
     /// Returns an error if the `instrument_id` metadata value is invalid.
     pub fn instrument_id(&self) -> anyhow::Result<Option<InstrumentId>> {
         let Some(instrument_id) = self
+            .0
             .metadata
             .as_ref()
             .and_then(|metadata| metadata.get_str("instrument_id"))
@@ -513,6 +557,7 @@ impl DataType {
     /// Returns an error if the `venue` metadata value is invalid.
     pub fn venue(&self) -> anyhow::Result<Option<Venue>> {
         let Some(venue) = self
+            .0
             .metadata
             .as_ref()
             .and_then(|metadata| metadata.get_str("venue"))
@@ -549,7 +594,7 @@ impl DataType {
     ///
     /// Returns an error if the `limit` metadata value is invalid.
     pub fn limit(&self) -> anyhow::Result<Option<usize>> {
-        let Some(metadata) = self.metadata.as_ref() else {
+        let Some(metadata) = self.0.metadata.as_ref() else {
             return Ok(None);
         };
 
@@ -568,6 +613,7 @@ impl DataType {
 
     fn parse_unix_nanos(&self, key: &str) -> anyhow::Result<Option<UnixNanos>> {
         let Some(value) = self
+            .0
             .metadata
             .as_ref()
             .and_then(|metadata| metadata.get_str(key))
@@ -583,7 +629,7 @@ impl DataType {
 
 impl PartialEq for DataType {
     fn eq(&self, other: &Self) -> bool {
-        self.topic == other.topic
+        self.0.topic == other.0.topic
     }
 }
 
@@ -597,13 +643,13 @@ impl PartialOrd for DataType {
 
 impl Ord for DataType {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.topic.cmp(&other.topic)
+        self.0.topic.cmp(&other.0.topic)
     }
 }
 
 impl Hash for DataType {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.hash.hash(state);
+        self.0.hash.hash(state);
     }
 }
 
@@ -630,7 +676,7 @@ impl FromStr for DataType {
 
 impl Display for DataType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.topic)
+        write!(f, "{}", self.0.topic)
     }
 }
 
@@ -639,7 +685,7 @@ impl Debug for DataType {
         write!(
             f,
             "DataType(type_name={}, metadata={:?}, identifier={:?})",
-            self.type_name, self.metadata, self.identifier
+            self.0.type_name, self.0.metadata, self.0.identifier
         )
     }
 }
